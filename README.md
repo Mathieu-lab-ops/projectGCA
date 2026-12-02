@@ -4,22 +4,37 @@ Dit programma maakt van elke thoraxfoto standaard drie varianten: een horizontal
 
 ## 1. Bouwen op Linux of WSL
 
-Je hebt een NVIDIA-driver, de CUDA Toolkit met `nvcc`, een compatibele C++-compiler, CMake 3.18 of nieuwer, libpng 1.6 of nieuwer en Python 3 nodig. Op Ubuntu installeer je de algemene bouwtools met:
+Je hebt een NVIDIA-driver, de CUDA Toolkit met `nvcc`, een compatibele C++17-compiler en de ontwikkelbestanden van libpng 1.6 of nieuwer nodig. Python 3 is nodig voor het downloadscript. Op Ubuntu kun je de algemene bouwtools installeren met:
 
 ```bash
-sudo apt install build-essential cmake libpng-dev python3
+sudo apt install build-essential libpng-dev python3
 ```
 
-Voer de volgende opdrachten uit vanuit de map `cxr-augmentation`:
+### Rechtstreeks met nvcc
+
+Voer de volgende opdrachten uit vanuit de map `cxr-augmentation`. Deze methode werkt zonder CMake als `nvcc` de optie `-std=c++17` ondersteunt.
 
 ```bash
 nvidia-smi
 nvcc --version
+mkdir -p build
+nvcc -O3 -std=c++17 -DCXR_ENABLE_CUDA=1 --fmad=false \
+  -Xcompiler=-ffp-contract=off -o build/cxr_augment \
+  src/main.cpp src/png_io.cpp src/transform.cpp src/cuda_backend.cu -lpng
+```
+
+Voor de lab-GPU met compute capability **3.5** voeg je `-arch=sm_35` toe aan het `nvcc`-commando. De toolkit moet die architectuur ondersteunen. [NVIDIA documenteert de ondersteuning in CUDA 11.8](https://docs.nvidia.com/cuda/archive/11.8.0/cuda-compiler-driver-nvcc/index.html#gpu-feature-list).
+
+### Met CMake
+
+Als CMake 3.18 of nieuwer beschikbaar is, kun je ook zo bouwen:
+
+```bash
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --parallel
 ```
 
-Als je lab-pc een GPU met compute capability **3.5** gebruikt, configureer dan met `-DCMAKE_CUDA_ARCHITECTURES=35`. Gebruik daarvoor de toolkit en hostcompiler op de lab-pc, zolang die `sm_35` ondersteunen. [NVIDIA documenteert de ondersteuning in CUDA 11.8](https://docs.nvidia.com/cuda/archive/11.8.0/cuda-compiler-driver-nvcc/index.html#gpu-feature-list). Gebruik voor een andere GPU zo nodig de compute capability van die GPU.
+Voor compute capability **3.5** voeg je `-DCMAKE_CUDA_ARCHITECTURES=35` toe aan het eerste CMake-commando.
 
 ## 2. Dataset ophalen
 
