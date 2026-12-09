@@ -24,6 +24,13 @@ Rotation make_rotation(Shape shape, int degrees) {
 
 void run_cpu(const Pixel* input, Pixel* output, Shape shape, int count,
              Transform transform) {
+    if (transform.degrees == 0 && transform.exposure_percent != 0) {
+        std::transform(input, input + shape.pixels() * count, output, [transform](Pixel value) {
+            return exposed_pixel(value, transform.exposure_percent);
+        });
+        return;
+    }
+
     const auto rotation = make_rotation(shape, transform.degrees);
     for (int image = 0; image < count; ++image) {
         const auto offset = static_cast<std::size_t>(image) * shape.pixels();
@@ -35,7 +42,8 @@ void run_cpu(const Pixel* input, Pixel* output, Shape shape, int count,
                 std::reverse_copy(source + row, source + row + shape.width, destination + row);
             } else {
                 for (int x = 0; x < shape.width; ++x) {
-                    destination[row + x] = rotated_pixel(source, shape, rotation, x, y);
+                    const auto value = rotated_pixel(source, shape, rotation, x, y);
+                    destination[row + x] = exposed_pixel(value, transform.exposure_percent);
                 }
             }
         }

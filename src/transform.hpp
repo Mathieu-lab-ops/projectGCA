@@ -23,7 +23,10 @@ struct Shape {
 struct Transform {
     bool flip;
     int degrees;
+    int exposure_percent = 0;
 };
+
+constexpr int max_exposure_percent = 50;
 
 struct Rotation {
     float cosine;
@@ -41,6 +44,20 @@ void run_cpu(const Pixel* input, Pixel* output, Shape shape, int count,
 #else
 #define CXR_PIXEL_FUNCTION inline
 #endif
+
+CXR_PIXEL_FUNCTION Pixel exposed_pixel(Pixel value, int percent) {
+    if (percent == 0) {
+        return value;
+    }
+
+    // Taper the change to zero at black and white to avoid clipping.
+    constexpr std::uint64_t white = 65535;
+    constexpr auto denominator = white * 100;
+    const int strength = percent < 0 ? -percent : percent;
+    const auto numerator = value * (white - value) * strength;
+    const int change = static_cast<int>((numerator + denominator / 2) / denominator);
+    return static_cast<Pixel>(percent < 0 ? value - change : value + change);
+}
 
 CXR_PIXEL_FUNCTION Pixel rotated_pixel(const Pixel* input, Shape shape,
                                        Rotation rotation, int x, int y) {

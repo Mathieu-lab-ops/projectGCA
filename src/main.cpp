@@ -29,7 +29,9 @@ using Clock = std::chrono::steady_clock;
 
 constexpr const char* usage =
     "Usage: cxr_augment INPUT_DIR OUTPUT_DIR [--cpu | --benchmark] "
-    "[--batch N] [--limit N] [--runs N] [--angle DEG ...]\n";
+    "[--batch N] [--limit N] [--runs N] [--angle DEG ...] [--exposure PERCENT]\n"
+    "  --exposure PERCENT  Brighten and darken the original and each rotation "
+    "(0-50, default 20, 0 disables).\n";
 
 struct Options {
     fs::path input;
@@ -39,6 +41,7 @@ struct Options {
     int batch_size = 4;
     int limit = 0;
     int runs = 10;
+    int exposure_percent = 20;
     std::vector<int> angles;
 };
 
@@ -74,7 +77,8 @@ Options parse_options(int argc, char** argv) {
             options.cpu = true;
         } else if (flag == "--benchmark") {
             options.benchmark = true;
-        } else if (flag == "--batch" || flag == "--limit" || flag == "--runs" || flag == "--angle") {
+        } else if (flag == "--batch" || flag == "--limit" || flag == "--runs" ||
+                   flag == "--angle" || flag == "--exposure") {
             if (++i == argc) {
                 throw std::invalid_argument("Missing value for " + std::string(flag));
             }
@@ -85,6 +89,8 @@ Options parse_options(int argc, char** argv) {
             } else if (flag == "--runs") {
                 options.runs = parse_int(argv[i], flag, 1, 1000);
                 has_runs = true;
+            } else if (flag == "--exposure") {
+                options.exposure_percent = parse_int(argv[i], flag, 0, cxr::max_exposure_percent);
             } else {
                 const int angle = parse_int(argv[i], flag, -180, 180);
                 if (std::find(options.angles.begin(), options.angles.end(), angle) == options.angles.end()) {
@@ -132,13 +138,14 @@ struct Batch {
 
 struct Result {
     Transform transform;
+    std::string name;
     double cpu_ms = 0;
     double kernel_ms = 0;
     double gpu_ms = 0;
     int max_difference = 0;
 
     std::string suffix() const {
-        return transform.flip ? "_flip.png" : "_rot_" + std::to_string(transform.degrees) + ".png";
+        return "_" + name + ".png";
     }
 };
 
@@ -169,7 +176,12 @@ void benchmark(cxr::CudaBackend& cuda, const Batch& batch, Pixel* output,
         const int delta = static_cast<int>(output[pixel]) - reference[pixel];
         difference = std::max(difference, delta < 0 ? -delta : delta);
     }
-    if (difference > (result.transform.flip ? 0 : 1)) {
+    int tolerance = 0;
+    if (!result.transform.flip && result.transform.degrees != 0) {
+        // The exposure curve can expand a one-level interpolation difference to two.
+        tolerance = result.transform.exposure_percent == 0 ? 1 : 2;
+    }
+    if (difference > tolerance) {
         throw std::runtime_error("CPU and CUDA output differ for " + result.suffix() +
                                  " by " + std::to_string(difference) + " intensity levels");
     }
@@ -183,9 +195,15 @@ void benchmark(cxr::CudaBackend& cuda, const Batch& batch, Pixel* output,
 class Augmenter {
 public:
     explicit Augmenter(const Options& options) : options_(options) {
-        results_.push_back({{true, 0}});
+        results_.push_back({{true, 0}, "flip"});
         for (const int angle : options.angles) {
-            results_.push_back({{false, angle}});
+            results_.push_back({{false, angle}, "rot_" + std::to_string(angle)});
+        }
+        if (options.exposure_percent != 0) {
+            add_exposures(0, "");
+            for (const int angle : options.angles) {
+                add_exposures(angle, "rot_" + std::to_string(angle) + "_");
+            }
         }
         if (!options.cpu) {
 #ifdef CXR_ENABLE_CUDA
@@ -239,13 +257,17 @@ public:
                   << "transform,cpu_ms,kernel_ms,gpu_with_copies_ms,speedup,max_pixel_difference\n"
                   << std::fixed << std::setprecision(3);
         for (const auto& result : results_) {
-            std::cout << (result.transform.flip ? "flip" : "rot_" + std::to_string(result.transform.degrees))
-                      << ',' << result.cpu_ms << ',' << result.kernel_ms << ',' << result.gpu_ms
+            std::cout << result.name << ',' << result.cpu_ms << ',' << result.kernel_ms << ',' << result.gpu_ms
                       << ',' << result.cpu_ms / result.gpu_ms << ',' << result.max_difference << '\n';
         }
     }
 
 private:
+    void add_exposures(int degrees, const std::string& prefix) {
+        results_.push_back({{false, degrees, options_.exposure_percent}, prefix + "overexposed"});
+        results_.push_back({{false, degrees, -options_.exposure_percent}, prefix + "underexposed"});
+    }
+
     const Options& options_;
     std::vector<Result> results_;
     std::vector<Pixel> output_;

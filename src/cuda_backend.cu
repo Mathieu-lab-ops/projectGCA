@@ -28,7 +28,8 @@ __global__ void flip_images(const Pixel* input, Pixel* output, Shape shape) {
     output[row + x] = input[row + shape.width - 1 - x];
 }
 
-__global__ void rotate_images(const Pixel* input, Pixel* output, Shape shape, Rotation rotation) {
+__global__ void rotate_images(const Pixel* input, Pixel* output, Shape shape, Rotation rotation,
+                              int exposure_percent) {
     const int x = blockIdx.x * blockDim.x + threadIdx.x;
     const int y = blockIdx.y * blockDim.y + threadIdx.y;
     if (x >= shape.width || y >= shape.height) {
@@ -36,7 +37,18 @@ __global__ void rotate_images(const Pixel* input, Pixel* output, Shape shape, Ro
     }
     const auto offset = static_cast<std::size_t>(blockIdx.z) * shape.height * shape.width;
     const auto pixel = static_cast<std::size_t>(y) * shape.width + x;
-    output[offset + pixel] = rotated_pixel(input + offset, shape, rotation, x, y);
+    const auto value = rotated_pixel(input + offset, shape, rotation, x, y);
+    output[offset + pixel] = exposed_pixel(value, exposure_percent);
+}
+
+__global__ void expose_images(const Pixel* input, Pixel* output, Shape shape, int exposure_percent) {
+    const int x = blockIdx.x * blockDim.x + threadIdx.x;
+    const int y = blockIdx.y * blockDim.y + threadIdx.y;
+    if (x >= shape.width || y >= shape.height) {
+        return;
+    }
+    const auto pixel = (static_cast<std::size_t>(blockIdx.z) * shape.height + y) * shape.width + x;
+    output[pixel] = exposed_pixel(input[pixel], exposure_percent);
 }
 
 }  // namespace
@@ -91,8 +103,10 @@ double CudaBackend::apply(Pixel* output, Transform transform, bool measure) {
     }
     if (transform.flip) {
         flip_images<<<blocks, threads>>>(input_, output_, shape_);
+    } else if (transform.degrees == 0 && transform.exposure_percent != 0) {
+        expose_images<<<blocks, threads>>>(input_, output_, shape_, transform.exposure_percent);
     } else {
-        rotate_images<<<blocks, threads>>>(input_, output_, shape_, rotation);
+        rotate_images<<<blocks, threads>>>(input_, output_, shape_, rotation, transform.exposure_percent);
     }
     check(cudaGetLastError(), "Launch transform kernel");
     if (measure) {

@@ -1,6 +1,6 @@
 # Thoraxfoto’s augmenteren met CUDA
 
-Dit programma maakt van elke thoraxfoto standaard drie varianten: een horizontale spiegeling en rotaties van −5° en +5°. Elke variant vertrekt van het originele beeld. De uitvoer behoudt de oorspronkelijke afmetingen en bestaat uit 16-bits grijswaarden-PNG’s.
+Dit programma maakt van elke thoraxfoto standaard negen varianten. Het schrijft een horizontale spiegeling en rotaties van −5° en +5°. Het schrijft ook een lichtere en een donkerdere versie van het origineel en van elke rotatie. De uitvoer behoudt de oorspronkelijke afmetingen en bestaat uit 16-bits grijswaarden-PNG’s.
 
 ## 1. Bouwen op Linux of WSL
 
@@ -24,6 +24,35 @@ nvcc -O3 -std=c++17 -DCXR_ENABLE_CUDA=1 --fmad=false \
 ```
 
 Voor de lab-GPU met compute capability **3.5** voeg je `-arch=sm_35` toe aan het `nvcc`-commando. De toolkit moet die architectuur ondersteunen. [NVIDIA documenteert de ondersteuning in CUDA 11.8](https://docs.nvidia.com/cuda/archive/11.8.0/cuda-compiler-driver-nvcc/index.html#gpu-feature-list).
+
+#### Fout: `png.h: No such file or directory`
+
+Op Ubuntu of Debian installeer je de ontwikkelbestanden met `sudo apt install libpng-dev`. Voer daarna hetzelfde bouwcommando opnieuw uit.
+
+Zonder `sudo` kun je de pakketten downloaden en lokaal uitpakken. Voer dit vanuit `cxr-augmentation` uit:
+
+```bash
+mkdir -p build/debs
+(
+  cd build/debs || exit 1
+  apt download libpng-dev zlib1g-dev || exit 1
+  for package in ./*.deb; do
+    dpkg-deb -x "$package" ../deps || exit 1
+  done
+)
+```
+
+Bouw daarna met de uitgepakte headers en bibliotheken:
+
+```bash
+libdir="build/deps/usr/lib/$(g++ -print-multiarch)"
+nvcc -O3 -std=c++17 -DCXR_ENABLE_CUDA=1 --fmad=false \
+  -Xcompiler=-ffp-contract=off -Ibuild/deps/usr/include/libpng16 \
+  -o build/cxr_augment src/main.cpp src/png_io.cpp src/transform.cpp \
+  src/cuda_backend.cu "$libdir/libpng16.a" "$libdir/libz.a" -lm
+```
+
+Voeg ook hier `-arch=sm_35` toe als je lab-GPU compute capability 3.5 heeft. De twee `.a`-bestanden vervangen `-lpng` in dit commando.
 
 ### Met CMake
 
@@ -57,8 +86,16 @@ Bijvoorbeeld voor `MCUCXR_0001_0.png` krijg je:
 - `MCUCXR_0001_0_flip.png`
 - `MCUCXR_0001_0_rot_-5.png`
 - `MCUCXR_0001_0_rot_5.png`
+- `MCUCXR_0001_0_overexposed.png`
+- `MCUCXR_0001_0_underexposed.png`
+- `MCUCXR_0001_0_rot_-5_overexposed.png`
+- `MCUCXR_0001_0_rot_-5_underexposed.png`
+- `MCUCXR_0001_0_rot_5_overexposed.png`
+- `MCUCXR_0001_0_rot_5_underexposed.png`
 
 Met `--angle -3 --angle 3` vervang je de standaardrotaties. De hoeken zijn gehele graden. Positieve hoeken draaien linksom. Met `--batch 1` beperk je het GPU-geheugenverbruik. Standaard verwerkt het programma maximaal vier opeenvolgende beelden met dezelfde afmetingen per batch. Met `--limit 2` verwerk je alleen de eerste twee beelden in alfabetische volgorde.
+
+Met `--exposure 10` verlaag je de sterkte van beide belichtingsvarianten. De standaardwaarde is 20 en het bereik is 0 tot 50. Met `--exposure 0` schakel je de belichtingsvarianten uit. De standaardcurve verschuift middentonen maximaal 5% van het volledige grijswaardenbereik en bouwt de verschuiving af naar zwart en wit. Zo ontstaan er geen extra volledig zwarte of witte pixels door de belichtingsaanpassing.
 
 ## 4. CPU en GPU vergelijken
 
@@ -76,7 +113,7 @@ Het programma warmt de CPU- en GPU-versie per batch en transformatie eenmaal op.
 | `speedup` | `cpu_ms / gpu_with_copies_ms`. Boven 1 is CUDA in deze meting sneller. |
 | `max_pixel_difference` | Grootste absolute verschil tussen de CPU- en CUDA-uitvoer, op een schaal van 0 tot 65.535 |
 
-PNG-invoer en uitvoer en bufferallocatie vallen buiten de meting. In de benchmark telt elke transformatie haar eigen upload mee. Bij gewone uitvoering uploadt het programma een batch één keer en hergebruiken alle transformaties de invoer op de GPU. De benchmark controleert dat een spiegeling pixel voor pixel gelijk is en dat een rotatie hoogstens één grijswaarde verschilt.
+PNG-invoer en uitvoer en bufferallocatie vallen buiten de meting. In de benchmark telt elke transformatie haar eigen upload mee. Bij gewone uitvoering uploadt het programma een batch één keer en hergebruiken alle transformaties de invoer op de GPU. De benchmark controleert dat spiegelingen en belichtingsvarianten van het origineel pixel voor pixel gelijk zijn. Bij een rotatie is het toegestane verschil één grijswaarde. Bij een rotatie met belichtingsaanpassing zijn dat twee grijswaarden.
 
 Voor een vergelijking op de lab-pc kun je dezelfde beelden met `--batch 1`, `--batch 2` en `--batch 4` draaien. Noteer de GPU, de toolkitversie, het aantal beelden en de afmetingen bij je resultaten.
 
