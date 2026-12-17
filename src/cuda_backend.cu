@@ -4,6 +4,7 @@
 
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 namespace cxr {
 namespace {
@@ -51,6 +52,30 @@ __global__ void expose_images(const Pixel* input, Pixel* output, Shape shape, in
     output[pixel] = exposed_pixel(input[pixel], exposure_percent);
 }
 
+__global__ void grain_images(const Pixel* input, Pixel* output, Shape shape, Transform transform) {
+    const int x = blockIdx.x * blockDim.x + threadIdx.x;
+    const int y = blockIdx.y * blockDim.y + threadIdx.y;
+    if (x >= shape.width || y >= shape.height) {
+        return;
+    }
+    const auto pixel = static_cast<std::size_t>(y) * shape.width + x;
+    const auto index = static_cast<std::size_t>(blockIdx.z) * shape.height * shape.width + pixel;
+    output[index] = grain_pixel(input[index], transform.grain_percent,
+                                transform.first_image + blockIdx.z, pixel);
+}
+
+__global__ void blur_images(const Pixel* input, Pixel* output, Shape shape, Transform transform) {
+    const int x = blockIdx.x * blockDim.x + threadIdx.x;
+    const int y = blockIdx.y * blockDim.y + threadIdx.y;
+    if (x >= shape.width || y >= shape.height) {
+        return;
+    }
+    const auto offset = static_cast<std::size_t>(blockIdx.z) * shape.height * shape.width;
+    const auto pixel = static_cast<std::size_t>(y) * shape.width + x;
+    const auto motion = make_motion_field(shape, transform, blockIdx.z);
+    output[offset + pixel] = motion_pixel(input + offset, shape, motion, x, y);
+}
+
 }  // namespace
 
 CudaBackend::CudaBackend() {
@@ -91,6 +116,10 @@ void CudaBackend::upload(const Pixel* input, Shape shape, int count) {
     count_ = count;
 }
 
+void CudaBackend::reuse_output_as_input() {
+    std::swap(input_, output_);
+}
+
 double CudaBackend::apply(Pixel* output, Transform transform, bool measure) {
     const auto bytes = shape_.pixels() * count_ * sizeof(Pixel);
     const dim3 threads(32, 8);
@@ -103,6 +132,10 @@ double CudaBackend::apply(Pixel* output, Transform transform, bool measure) {
     }
     if (transform.flip) {
         flip_images<<<blocks, threads>>>(input_, output_, shape_);
+    } else if (transform.grain_percent != 0) {
+        grain_images<<<blocks, threads>>>(input_, output_, shape_, transform);
+    } else if (transform.motion != Motion::none) {
+        blur_images<<<blocks, threads>>>(input_, output_, shape_, transform);
     } else if (transform.degrees == 0 && transform.exposure_percent != 0) {
         expose_images<<<blocks, threads>>>(input_, output_, shape_, transform.exposure_percent);
     } else {

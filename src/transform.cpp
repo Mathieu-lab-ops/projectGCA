@@ -36,10 +36,22 @@ void run_cpu(const Pixel* input, Pixel* output, Shape shape, int count,
         const auto offset = static_cast<std::size_t>(image) * shape.pixels();
         const Pixel* source = input + offset;
         Pixel* destination = output + offset;
+        if (transform.grain_percent != 0) {
+            for (std::size_t pixel = 0; pixel < shape.pixels(); ++pixel) {
+                destination[pixel] = grain_pixel(source[pixel], transform.grain_percent,
+                                                 transform.first_image + image, pixel);
+            }
+            continue;
+        }
+        const auto motion = make_motion_field(shape, transform, image);
         for (int y = 0; y < shape.height; ++y) {
             const auto row = static_cast<std::size_t>(y) * shape.width;
             if (transform.flip) {
                 std::reverse_copy(source + row, source + row + shape.width, destination + row);
+            } else if (transform.motion != Motion::none) {
+                for (int x = 0; x < shape.width; ++x) {
+                    destination[row + x] = motion_pixel(source, shape, motion, x, y);
+                }
             } else {
                 for (int x = 0; x < shape.width; ++x) {
                     const auto value = rotated_pixel(source, shape, rotation, x, y);

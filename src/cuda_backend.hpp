@@ -14,6 +14,7 @@ public:
     CudaBackend& operator=(const CudaBackend&) = delete;
 
     void upload(const Pixel* input, Shape shape, int count);
+    void reuse_output_as_input();
     double apply(Pixel* output, Transform transform, bool measure);
 
 private:
